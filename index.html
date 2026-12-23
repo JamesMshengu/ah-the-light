@@ -565,7 +565,8 @@ const dust = [];
 
 function buildStars(){
   stars.length = 0;
-  const count = Math.round(Math.min(660, Math.max(240, (W * H) / 2200)));
+  // phones get a higher floor so there are enough stars to spell the name
+  const count = Math.round(Math.min(660, Math.max(isSmall() ? 420 : 240, (W * H) / 2200)));
   for (let i = 0; i < count; i++){
     const depth = Math.random();                 // 0 = far, 1 = near
     stars.push({
@@ -583,6 +584,7 @@ function buildStars(){
   }
 }
 
+let lastW = 0;
 function resize(){
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   const el = document.documentElement;
@@ -590,13 +592,19 @@ function resize(){
   H = window.innerHeight || el.clientHeight || 0;
   // a background or still-laying-out tab can report 0 — wait for real dimensions
   if (W < 2 || H < 2){ requestAnimationFrame(resize); return; }
+  // phones fire resize whenever the address bar slides in or out — a height-only
+  // change. Keep the same stars (and any name in progress) and just resize the canvas.
+  const sameWidth = W === lastW && stars.length > 0;
+  lastW = W;
   canvas.width  = Math.round(W * DPR);
   canvas.height = Math.round(H * DPR);
   canvas.style.width  = W + 'px';
   canvas.style.height = H + 'px';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  buildStars();
-  if (nameSeq.phase !== 'idle' && nameSeq.phase !== 'done') nameSeq.abort();
+  if (!sameWidth){
+    buildStars();
+    if (nameSeq.phase !== 'idle' && nameSeq.phase !== 'done') nameSeq.abort();
+  }
   // paint immediately so the sky is never blank, even if rAF is throttled
   render(performance.now());
 }
@@ -685,8 +693,11 @@ const nameSeq = {
     const off = document.createElement('canvas');
     const octx = off.getContext('2d', { willReadFrequently: true });
     off.width = W; off.height = H;
-    const size = Math.min(W * 0.155, H * 0.30);
-    octx.font = `300 ${size}px "Cormorant Garamond", Georgia, serif`;
+    // phones: thin 300-weight strokes at ~58px fell between the sample grid and left
+    // fewer than 30 points, so the intro silently skipped — go bigger and bolder there
+    const small = isSmall();
+    const size = small ? W * 0.17 : Math.min(W * 0.155, H * 0.30);
+    octx.font = `${small ? 600 : 300} ${size}px "Cormorant Garamond", Georgia, serif`;
     octx.textAlign = 'center';
     octx.textBaseline = 'middle';
     octx.fillStyle = '#fff';
@@ -701,7 +712,7 @@ const nameSeq = {
       x += widths[i] + tracking;
     });
 
-    const step = isSmall() ? 7 : 8;
+    const step = small ? 4 : 8;
     const data = octx.getImageData(0, 0, off.width, off.height).data;
     const pts = [];
     for (let py = 0; py < off.height; py += step){
@@ -713,7 +724,7 @@ const nameSeq = {
       const j = (Math.random() * (i + 1)) | 0;
       [pts[i], pts[j]] = [pts[j], pts[i]];
     }
-    return pts.slice(0, isSmall() ? 130 : 240);
+    return pts.slice(0, small ? 180 : 240);
   },
 
   start(){
@@ -757,6 +768,8 @@ const nameSeq = {
       return easeInOut(e / this.GATHER);
     }
     if (this.phase === 'hold'){
+      // the name has fully formed — only now count the intro as seen this visit
+      try { sessionStorage.setItem(SEEN, '1'); } catch {}
       if (e >= this.HOLD) { this.phase = 'scatter'; this.t0 = now; return 1; }
       return 1;
     }
@@ -943,7 +956,6 @@ if (already || reduced){
   nameSeq.phase = 'done';
   enter(500);
 } else {
-  try { sessionStorage.setItem(SEEN, '1'); } catch {}
   setTimeout(() => nameSeq.start(), 900);
   // the sky hands the page back just as the letters begin to dissolve
   enter(4200);
